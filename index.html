@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>محاذاة كلمات القرآن — الدخول</title>
+<link rel="stylesheet" href="css/app.css?v=2">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%230f6e5c%22/%3E%3Cpath d=%22M6 22h4V12h-4zM12 22h3V8h-3zM17 22h3V14h-3zM22 22h4V10h-4z%22 fill=%22white%22/%3E%3C/svg%3E">
+</head>
+<body class="home">
+<main class="home-wrap">
+  <header class="home-head">
+    <h1>محاذاة الكلمات المنفصلة في التلاوة</h1>
+    <p class="sub">مشروع توقيت كل كلمة منفصلة داخل ملف الآية — منصة المراجعة التعاونية</p>
+  </header>
+
+  <section class="card" id="recCard">
+    <h2><span class="num">١</span> اختيار القارئ ونوع التلاوة</h2>
+    <div class="row2">
+      <label>الشيخ
+        <select id="reciter"></select>
+      </label>
+      <label>نوع التلاوة
+        <select id="style"></select>
+      </label>
+    </div>
+    <div class="recinfo" id="recInfo"></div>
+    <div class="streamtest">
+      <button type="button" class="btn ghost" id="testBtn">▶ تجربة البث (آية ٧٨:١)</button>
+      <span id="testRes" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card" id="loginCard">
+    <h2><span class="num">٢</span> الدخول</h2>
+    <form id="loginForm" autocomplete="on">
+      <div class="row2">
+        <label>اسم المستخدم
+          <input id="user" name="username" autocomplete="username" placeholder="اسم المستخدم" required>
+        </label>
+        <label>كلمة السر
+          <input id="pass" name="password" type="password" autocomplete="current-password" required>
+        </label>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="loginBtn" type="submit">دخول صفحة المراجعة</button>
+        <span id="loginMsg" class="muted"></span>
+      </div>
+    </form>
+    <div id="loggedIn" class="loggedin" hidden>
+      <span>مرحبًا <b id="whoName"></b> <span class="badge" id="whoRole"></span></span>
+      <span class="actions">
+        <button class="btn primary" id="goBtn" type="button">دخول صفحة المراجعة ←</button>
+        <button class="btn ghost" id="outBtn" type="button">خروج</button>
+      </span>
+    </div>
+  </section>
+
+  <footer class="home-foot muted" id="foot"></footer>
+</main>
+<script src="js/config.js?v=2"></script>
+<script src="js/suras.js?v=2"></script>
+<script src="js/boot.js?v=2" data-page="home"></script>
+</body>
+</html>
