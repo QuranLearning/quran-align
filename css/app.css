@@ -168,3 +168,4 @@ table.prev td.n { direction: ltr; text-align: end; }
 table.prev tr.err td { color: var(--danger); }
 .fmt-help { font-size: .82em; color: var(--muted); line-height: 1.8; }
 .fmt-help code { direction: ltr; unicode-bidi: embed; background: #f1eee6; padding: 0 4px; border-radius: 4px; }
+.apprc { color: var(--appr); }

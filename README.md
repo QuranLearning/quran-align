@@ -21,3 +21,7 @@ Roles: admin (everything), reviewer (edit + approve), annotator (edit in assigne
 - **Admin only**: **⤓ Export** (current surah / current juz' / all; done+approved or approved only; JSON bundle v1.1 or CSV) and **⤒ Upload ASR results** (JSON/CSV → validation → preview → stored as suggestions). Suggestions appear dashed on the waveform and pre-filled in the editor; button **◌ next with suggestion**.
 - Needs DB migration `online/migrations/004_app_v2.sql`.
 - Tested 2026-11-22 (headless Chrome, test data): checks + fixes, re-recitation add/primary/delete, export JSON/CSV, upload preview (new/differs/errors/replaces) + upload + validation by a human, A1 info, annotator sees no admin tools.
+
+## v3 (2026-11-23)
+- Editor shows **edited by** (`annotated_by`) and **approved by** (`approved_by`) with dates. Filled by the database trigger (migration `005_editor_approver.sql`), back-filled from the change log.
+- Export v1.2: per-verse `takes` (speech segments: re-reading / pause ≥ 0.3 s / unaligned words), `complete`, unit `annotated_by`/`approved_by`, `contributors`; CSV adds `take`, `annotated_by`, `approved_by`.

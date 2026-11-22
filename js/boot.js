@@ -11,7 +11,7 @@
   (function next(i) {
     if (i >= files.length) return;
     const s = document.createElement('script');
-    s.src = files[i] + '?v=2';
+    s.src = files[i] + '?v=3';
     s.onload = () => next(i + 1);
     s.onerror = () => { document.body.innerHTML = '<p style="padding:2em">تعذّر تحميل ' + files[i] + '</p>'; };
     document.head.appendChild(s);

@@ -44,6 +44,8 @@
       go.disabled = true; $('#expMsg', d).textContent = 'جارٍ جلب البيانات…';
       try {
         const data = await DB.fetchScope(ctx.rec.id, scope);
+        const names = {}; (await DB.listMembers().catch(() => [])).forEach(m => { names[m.user_id] = m.display_name; });
+        data.names = names;
         const keep = s => s.start_s != null && (stT === 'approved' ? s.status === 'approved' : DONE.includes(s.status));
         const label = scopeT === 'sura' ? 'sura' + String(ctx.sura).padStart(3, '0') : 'juz' + scope.juz.join('-');
         const base = ctx.rec.id + '_' + label + '_' + stT + '_' + today();
@@ -57,9 +59,45 @@
 
   function groupSegs(segs) { const m = new Map(); segs.forEach(s => { (m.get(s.unit_id) || m.set(s.unit_id, []).get(s.unit_id)).push(s); }); return m; }
 
+  // ---- speech segments ("takes"): the verse as the sheikh actually read it, in time order.
+  // A new take starts when he goes back in the text (re-reading), pauses >= PAUSE s, or words in between are not aligned.
+  const PAUSE = 0.3;
+  function computeTakes(units, segsByUnit, keep, verseText) {
+    const words = String(verseText || '').split(/\s+/).filter(w => w && w !== '۞');
+    const R = [];
+    for (const u of units) for (const s of (segsByUnit.get(u.id) || []).filter(keep))
+      R.push({ pos: u.pos, rec_n: s.rec_n, start: +s.start_s, end: +s.end_s, wf: u.word_from, wt: u.word_to });
+    R.sort((a, b) => a.start - b.start || a.wf - b.wf);
+    const takes = [], take = {};
+    let prev = null, maxWord = 0, t = null;
+    for (const r of R) {
+      let why = null;
+      if (!prev) why = 'start';
+      else if (r.wf <= prev.wt) why = 'reread';
+      else if (r.wf > prev.wt + 1) why = 'unaligned_words';
+      else if (r.start - prev.end >= PAUSE) why = 'pause';
+      if (why) {
+        t = { n: takes.length + 1, start: r3(r.start), end: r3(r.end), word_from: r.wf, word_to: r.wt, text: '', units: [] };
+        if (prev) { t.starts_after = why; t.pause_before = r3(r.start - prev.end); }
+        if (r.wf <= maxWord) t.reread_from = r.wf;
+        takes.push(t);
+      }
+      t.units.push({ pos: r.pos, rec_n: r.rec_n, start: r3(r.start), end: r3(r.end) });
+      t.end = r3(r.end); t.word_to = Math.max(t.word_to, r.wt);
+      take[r.pos + ':' + r.rec_n] = t.n;
+      maxWord = Math.max(maxWord, r.wt); prev = r;
+    }
+    takes.forEach(x => { x.text = words.slice(x.word_from - 1, x.word_to).join(' '); });
+    return { takes, take };
+  }
+  function byVerse(units) { const m = new Map(); units.forEach(u => { (m.get(u.vid) || m.set(u.vid, []).get(u.vid)).push(u); }); return m; }
+
   function toJSON(ctx, data, keep, scope, stT) {
-    const segs = groupSegs(data.segments), audio = new Map(data.audio.map(a => [a.vid, a]));
-    const st = { surahs: 0, verses: 0, units: 0, units_timed: 0, units_approved: 0, verses_complete: 0, units_with_rerecitation: 0 };
+    const segs = groupSegs(data.segments), audio = new Map(data.audio.map(a => [a.vid, a])), names = data.names || {};
+    const nm = id => id ? (names[id] || 'unknown') : null;
+    const contrib = { annotated: {}, approved: {} };
+    const verseUnits = byVerse(data.units);
+    const st = { surahs: 0, verses: 0, units: 0, units_timed: 0, units_approved: 0, verses_complete: 0, units_with_rerecitation: 0, takes: 0, verses_with_reread: 0 };
     const surahs = [];
     let curS = null, curV = null;
     for (const u of data.units) {
@@ -68,23 +106,32 @@
         const a = audio.get(u.vid) || {};
         curV = { aya: u.aya, verse_key: u.sura + ':' + u.aya, juz: u.juz, text: u.verse_text,
                  audio: { file: a.file || u.vid + '.mp3', md5: a.md5 || null }, n_words: u.n_words, units: [] };
-        curS.verses.push(curV); st.verses++;
+        const tk = computeTakes(verseUnits.get(u.vid), segs, keep, u.verse_text);
+        curV.takes = tk.takes;
+        curS.verses.push(curV); st.verses++; st.takes += tk.takes.length;
+        if (tk.takes.some(x => x.starts_after === 'reread')) st.verses_with_reread++;
       }
       const all = (segs.get(u.id) || []).filter(keep).sort((a, b) => a.rec_n - b.rec_n);
       const prim = all.find(s => s.is_primary) || all[0];
       const unit = { pos: u.pos, text: u.text, word_from: u.word_from, word_to: u.word_to,
                      start: prim ? r3(prim.start_s) : null, end: prim ? r3(prim.end_s) : null,
                      status: prim ? (prim.status === 'reviewed' ? 'done' : prim.status) : 'pending' };
+      if (prim && prim.annotated_by) { unit.annotated_by = nm(prim.annotated_by); contrib.annotated[unit.annotated_by] = (contrib.annotated[unit.annotated_by] || 0) + 1; }
+      if (prim && prim.approved_by) { unit.approved_by = nm(prim.approved_by); contrib.approved[unit.approved_by] = (contrib.approved[unit.approved_by] || 0) + 1; }
       if (all.length > 1) { unit.recitations = all.map(s => ({ n: s.rec_n, start: r3(s.start_s), end: r3(s.end_s), primary: s === prim })); st.units_with_rerecitation++; }
       curV.units.push(unit); st.units++;
       if (prim) st.units_timed++;
       if (prim && prim.status === 'approved') st.units_approved++;
     }
-    surahs.forEach(s => s.verses.forEach(v => { if (v.units.every(x => x.start != null)) st.verses_complete++; }));
+    surahs.forEach(s => s.verses.forEach(v => {
+      v.complete = v.units.every(x => x.start != null);
+      if (v.complete) st.verses_complete++;
+      const t = v.takes; delete v.takes; v.takes = t;          // keep "takes" after "units" in the file
+    }));
     st.percent_timed = st.units ? Math.round(1000 * st.units_timed / st.units) / 10 : 0;
     const r = ctx.rec;
     return {
-      format: 'quran-isolated-word-alignment', format_version: '1.1', layout: 'bundle',
+      format: 'quran-isolated-word-alignment', format_version: '1.2', layout: 'bundle',
       dataset_id: r.id, version: 'online-' + today(), created: new Date().toISOString(),
       exported_by: ctx.member.display_name, scope, status_filter: stT === 'approved' ? 'approved' : 'done+approved',
       reciter: { id: r.id.split('-')[0], name_ar: r.reciter_ar, name_en: r.reciter_en },
@@ -94,20 +141,26 @@
                time_unit: 'seconds from the start of the verse audio file',
                status_values: { done: 'timed by a human annotator', approved: 'checked and approved by a reviewer', pending: 'not exported / not aligned yet (start/end null)' } },
       audio: { base_url: r.audio_base_url, file_pattern: '{sura:03d}{aya:03d}.mp3', checksums: 'md5 per verse (audio.md5) where known' },
+      takes: { definition: 'The verse as actually recited, in time order. A new take starts when the reciter goes back in the text (re-reading), pauses >= ' + PAUSE + ' s, or words in between are not aligned.',
+               pause_threshold_s: PAUSE, starts_after_values: ['reread', 'pause', 'unaligned_words'] },
+      contributors: contrib,
       license: 'TO BE DECIDED', stats: st, surahs
     };
   }
 
   function toCSV(data, keep) {
     const q = v => v == null ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
-    const segs = groupSegs(data.segments);
-    const rows = [['verse_key', 'sura', 'aya', 'juz', 'pos', 'word_from', 'word_to', 'text', 'rec_n', 'primary', 'start', 'end', 'status']];
+    const segs = groupSegs(data.segments), names = data.names || {}, verseUnits = byVerse(data.units), takeOf = {};
+    verseUnits.forEach((us, vid) => { const tk = computeTakes(us, segs, keep, us[0].verse_text); takeOf[vid] = tk.take; });
+    const nm = id => id ? (names[id] || 'unknown') : '';
+    const rows = [['verse_key', 'sura', 'aya', 'juz', 'pos', 'word_from', 'word_to', 'text', 'rec_n', 'primary', 'take', 'start', 'end', 'status', 'annotated_by', 'approved_by']];
     for (const u of data.units) {
       const all = (segs.get(u.id) || []).filter(keep).sort((a, b) => a.rec_n - b.rec_n);
       const base = [u.sura + ':' + u.aya, u.sura, u.aya, u.juz, u.pos, u.word_from, u.word_to, u.text];
-      if (!all.length) rows.push(base.concat(['', '', '', '', 'pending']));
+      if (!all.length) rows.push(base.concat(['', '', '', '', '', 'pending', '', '']));
       const prim = all.find(s => s.is_primary) || all[0];
-      all.forEach(s => rows.push(base.concat([s.rec_n, s === prim ? 1 : 0, r3(s.start_s), r3(s.end_s), s.status === 'reviewed' ? 'done' : s.status])));
+      all.forEach(s => rows.push(base.concat([s.rec_n, s === prim ? 1 : 0, takeOf[u.vid][u.pos + ':' + s.rec_n] || '', r3(s.start_s), r3(s.end_s),
+        s.status === 'reviewed' ? 'done' : s.status, nm(s.annotated_by), nm(s.approved_by)])));
     }
     return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }

@@ -92,11 +92,18 @@
         const cur = D.segments.find(s => s.id === seg.id);
         if (cur.status === 'approved' && role === 'annotator') throw new Error('ليست لديك صلاحية لهذا التعديل (الدور أو التكليف لا يسمح).');
         if (cur.version !== seg.version) throw new Error('STALE: عدّل شخص آخر هذه الكلمة قبل حفظك. أُعيد تحميل الآية — راجع ثم احفظ مرة أخرى.');
+        const timesChanged = (fields.start_s != null && fields.start_s !== cur.start_s) || (fields.end_s != null && fields.end_s !== cur.end_s);
+        const wasAppr = cur.status === 'approved';
         Object.assign(cur, fields, { version: cur.version + 1, updated_by: member.user_id, updated_at: now });
+        if (timesChanged && cur.start_s != null) Object.assign(cur, { annotated_by: member.user_id, annotated_at: now });
+        if (cur.status === 'approved' && (!wasAppr || timesChanged)) Object.assign(cur, { approved_by: member.user_id, approved_at: now });
+        if (cur.status !== 'approved') Object.assign(cur, { approved_by: null, approved_at: null });
         persist(); return delay(cur);
       }
       const row = Object.assign({ id: nextId++, recitation_id: rid, unit_id: unitId, rec_n: 1, is_primary: true, source: 'human',
-        status: 'draft', flags: [], version: 1, updated_by: member.user_id, updated_at: now }, fields);
+        status: 'draft', flags: [], version: 1, updated_by: member.user_id, updated_at: now,
+        annotated_by: member.user_id, annotated_at: now }, fields);
+      if (row.status === 'approved') Object.assign(row, { approved_by: member.user_id, approved_at: now });
       D.segments.push(row); persist(); return delay(row);
     },
     async setPrimary(segId) {

@@ -292,7 +292,11 @@
     info.push(el('span', { class: 'badge st-' + (s && s.start_s != null ? s.status : 'pending') }, statusLabel(s && s.start_s != null ? s.status : 'pending')));
     if (s) {
       info.push(el('span', {}, 'المصدر: ' + ({ legacy: 'البيانات الأصلية', human: 'تحرير يدوي', asr: 'ASR' }[s.source] || s.source)));
-      if (s.updated_by) info.push(el('span', { class: 'muted' }, 'آخر تعديل: ' + (S.members[s.updated_by] || '؟') + ' · ' + new Date(s.updated_at).toLocaleString('ar-EG')));
+      const who = id => S.members[id] || '؟', when = t => t ? new Date(t).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '';
+      if (s.annotated_by) info.push(el('span', {}, 'حرّرها: ', el('b', {}, who(s.annotated_by)), el('span', { class: 'muted' }, ' · ' + when(s.annotated_at))));
+      if (s.approved_by) info.push(el('span', { class: 'apprc' }, 'اعتمدها: ', el('b', {}, who(s.approved_by)), el('span', { class: 'muted' }, ' · ' + when(s.approved_at))));
+      if (s.updated_by && s.updated_by !== s.annotated_by && s.updated_by !== s.approved_by)
+        info.push(el('span', { class: 'muted' }, 'آخر تعديل: ' + who(s.updated_by) + ' · ' + when(s.updated_at)));
       const old = (s.flags || []).filter(f => !/^(E1|E2|W1|W3|G1|A1)$/.test(f));
       if (old.length) info.push(el('span', { class: 'muted' }, 'فحص قديم: ' + old.join(' ')));
     } else if (d.from) {
