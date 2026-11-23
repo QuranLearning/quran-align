@@ -62,6 +62,7 @@
   // ---- speech segments ("takes"): the verse as the sheikh actually read it, in time order.
   // A new take starts when he goes back in the text (re-reading), pauses >= PAUSE s, or words in between are not aligned.
   const PAUSE = 0.3;
+  // takes are "headers" only: times live once, in units (each reading carries its take number)
   function computeTakes(units, segsByUnit, keep, verseText) {
     const words = String(verseText || '').split(/\s+/).filter(w => w && w !== '۞');
     const R = [];
@@ -69,7 +70,7 @@
       R.push({ pos: u.pos, rec_n: s.rec_n, start: +s.start_s, end: +s.end_s, wf: u.word_from, wt: u.word_to });
     R.sort((a, b) => a.start - b.start || a.wf - b.wf);
     const takes = [], take = {};
-    let prev = null, maxWord = 0, t = null;
+    let prev = null, t = null;
     for (const r of R) {
       let why = null;
       if (!prev) why = 'start';
@@ -77,15 +78,13 @@
       else if (r.wf > prev.wt + 1) why = 'unaligned_words';
       else if (r.start - prev.end >= PAUSE) why = 'pause';
       if (why) {
-        t = { n: takes.length + 1, start: r3(r.start), end: r3(r.end), word_from: r.wf, word_to: r.wt, text: '', units: [] };
+        t = { n: takes.length + 1, start: r3(r.start), end: r3(r.end), pos_from: r.pos, pos_to: r.pos, word_from: r.wf, word_to: r.wt, text: '' };
         if (prev) { t.starts_after = why; t.pause_before = r3(r.start - prev.end); }
-        if (r.wf <= maxWord) t.reread_from = r.wf;
         takes.push(t);
       }
-      t.units.push({ pos: r.pos, rec_n: r.rec_n, start: r3(r.start), end: r3(r.end) });
-      t.end = r3(r.end); t.word_to = Math.max(t.word_to, r.wt);
+      t.end = r3(r.end); t.pos_to = Math.max(t.pos_to, r.pos); t.word_to = Math.max(t.word_to, r.wt);
       take[r.pos + ':' + r.rec_n] = t.n;
-      maxWord = Math.max(maxWord, r.wt); prev = r;
+      prev = r;
     }
     takes.forEach(x => { x.text = words.slice(x.word_from - 1, x.word_to).join(' '); });
     return { takes, take };
@@ -104,10 +103,12 @@
       if (!curS || curS.sura !== u.sura) { curS = { sura: u.sura, name_ar: U.suraName(u.sura), verses: [] }; surahs.push(curS); st.surahs++; }
       if (!curV || curV.verse_key !== u.sura + ':' + u.aya) {
         const a = audio.get(u.vid) || {};
+        const vu = verseUnits.get(u.vid);
+        const tk = computeTakes(vu, segs, keep, u.verse_text);
         curV = { aya: u.aya, verse_key: u.sura + ':' + u.aya, juz: u.juz, text: u.verse_text,
-                 audio: { file: a.file || u.vid + '.mp3', md5: a.md5 || null }, n_words: u.n_words, units: [] };
-        const tk = computeTakes(verseUnits.get(u.vid), segs, keep, u.verse_text);
-        curV.takes = tk.takes;
+                 audio: { file: a.file || u.vid + '.mp3', md5: a.md5 || null }, n_words: u.n_words, n_isolated_words: vu.length,
+                 complete: null, units: [], takes: tk.takes };
+        curV._take = tk.take;
         curS.verses.push(curV); st.verses++; st.takes += tk.takes.length;
         if (tk.takes.some(x => x.starts_after === 'reread')) st.verses_with_reread++;
       }
@@ -116,9 +117,10 @@
       const unit = { pos: u.pos, text: u.text, word_from: u.word_from, word_to: u.word_to,
                      start: prim ? r3(prim.start_s) : null, end: prim ? r3(prim.end_s) : null,
                      status: prim ? (prim.status === 'reviewed' ? 'done' : prim.status) : 'pending' };
+      if (prim) unit.take = curV._take[u.pos + ':' + prim.rec_n] || null;
       if (prim && prim.annotated_by) { unit.annotated_by = nm(prim.annotated_by); contrib.annotated[unit.annotated_by] = (contrib.annotated[unit.annotated_by] || 0) + 1; }
       if (prim && prim.approved_by) { unit.approved_by = nm(prim.approved_by); contrib.approved[unit.approved_by] = (contrib.approved[unit.approved_by] || 0) + 1; }
-      if (all.length > 1) { unit.recitations = all.map(s => ({ n: s.rec_n, start: r3(s.start_s), end: r3(s.end_s), primary: s === prim })); st.units_with_rerecitation++; }
+      if (all.length > 1) { unit.recitations = all.map(s => ({ n: s.rec_n, start: r3(s.start_s), end: r3(s.end_s), primary: s === prim, take: curV._take[u.pos + ':' + s.rec_n] || null })); st.units_with_rerecitation++; }
       curV.units.push(unit); st.units++;
       if (prim) st.units_timed++;
       if (prim && prim.status === 'approved') st.units_approved++;
@@ -126,22 +128,22 @@
     surahs.forEach(s => s.verses.forEach(v => {
       v.complete = v.units.every(x => x.start != null);
       if (v.complete) st.verses_complete++;
-      const t = v.takes; delete v.takes; v.takes = t;          // keep "takes" after "units" in the file
+      delete v._take;
     }));
     st.percent_timed = st.units ? Math.round(1000 * st.units_timed / st.units) / 10 : 0;
     const r = ctx.rec;
     return {
-      format: 'quran-isolated-word-alignment', format_version: '1.2', layout: 'bundle',
+      format: 'quran-isolated-word-alignment', format_version: '1.3', layout: 'bundle',
       dataset_id: r.id, version: 'online-' + today(), created: new Date().toISOString(),
       exported_by: ctx.member.display_name, scope, status_filter: stT === 'approved' ? 'approved' : 'done+approved',
       reciter: { id: r.id.split('-')[0], name_ar: r.reciter_ar, name_en: r.reciter_en },
       recitation: { id: r.id, qiraa: r.qiraa || 'Asim', riwaya: r.riwaya || 'Hafs', style: r.style },
       text: { script: 'Uthmani (KFGQPC Hafs)', word_numbering: '1-based index of the space-separated words of the verse text; standalone symbols (e.g. ۞) are not counted' },
-      units: { definition: 'An isolated word is a word, or a short group of words, that can be pronounced on its own without co-articulation with its neighbours. Each unit covers words [word_from..word_to] of the verse.',
+      units: { definition: 'An isolated word is a word, or a short group of words, that can be pronounced on its own without co-articulation with its neighbours. Each unit covers words [word_from..word_to] of the verse; pos is its position among the isolated words (1..n_isolated_words).',
                time_unit: 'seconds from the start of the verse audio file',
                status_values: { done: 'timed by a human annotator', approved: 'checked and approved by a reviewer', pending: 'not exported / not aligned yet (start/end null)' } },
       audio: { base_url: r.audio_base_url, file_pattern: '{sura:03d}{aya:03d}.mp3', checksums: 'md5 per verse (audio.md5) where known' },
-      takes: { definition: 'The verse as actually recited, in time order. A new take starts when the reciter goes back in the text (re-reading), pauses >= ' + PAUSE + ' s, or words in between are not aligned.',
+      takes: { definition: 'The verse as actually recited, in time order. A new take starts when the reciter goes back in the text (re-reading), pauses >= ' + PAUSE + ' s, or words in between are not aligned. Takes hold no times per word: each unit (and each reading in recitations) carries its take number.',
                pause_threshold_s: PAUSE, starts_after_values: ['reread', 'pause', 'unaligned_words'] },
       contributors: contrib,
       license: 'TO BE DECIDED', stats: st, surahs

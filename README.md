@@ -25,3 +25,4 @@ Roles: admin (everything), reviewer (edit + approve), annotator (edit in assigne
 ## v3 (2026-11-23)
 - Editor shows **edited by** (`annotated_by`) and **approved by** (`approved_by`) with dates. Filled by the database trigger (migration `005_editor_approver.sql`), back-filled from the change log.
 - Export v1.2: per-verse `takes` (speech segments: re-reading / pause ≥ 0.3 s / unaligned words), `complete`, unit `annotated_by`/`approved_by`, `contributors`; CSV adds `take`, `annotated_by`, `approved_by`.
+- Export v1.3: `n_isolated_words`; takes as headers with `pos_from/pos_to` (no per-word times inside takes); `take` on every unit and every reading.
