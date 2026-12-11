@@ -186,7 +186,7 @@
   const LET = s => (s.replace(/[^ء-يٱ]/g, '').length) || 1;
   function unitChecks(i) {
     const u = S.data.units[i], e = eff(i), out = [];
-    if (!e) return out;
+    if (!e) return suggestionChecks(i);
     const dur = e.end - e.start;
     if (!(e.end > e.start)) out.push({ code: 'E1', sev: 'bad', count: true, msg: 'النهاية ليست بعد البداية' });
     else if (dur < 0.15) out.push({ code: 'E2', sev: 'bad', msg: 'مدة قصيرة جدًا (' + dur.toFixed(2) + ' ث)' });
@@ -197,15 +197,33 @@
       const g = e.start - pe.end;
       if (g < -0.05) out.push({ code: 'W3', sev: 'bad', count: true, msg: 'تداخل مع الكلمة السابقة ' + (-g).toFixed(2) + ' ث', fix: ['start', pe.end, 'ابدأ عند نهاية السابقة'] });
       else if (g > 0.005 && g < 0.1) out.push({ code: 'G1', sev: 'warn', count: true, msg: 'فراغ قصير مع السابقة ' + g.toFixed(3) + ' ث', fix: ['start', pe.end, 'ألصق بالسابقة'] });
+      else if (g >= 0.1 && g < 0.3) out.push({ code: 'G2', sev: 'warn', msg: 'فراغ ' + g.toFixed(2) + ' ث مع السابقة: هل هو وقف فعلًا؟', fix: ['start', pe.end, 'ألصق بالسابقة'] });
     }
     if (ne) {
       const g = ne.start - e.end;
       if (g < -0.05) out.push({ code: 'W3n', sev: 'bad', msg: 'تداخل مع الكلمة التالية ' + (-g).toFixed(2) + ' ث', fix: ['end', ne.start, 'انتهِ عند بداية التالية'] });
       else if (g > 0.005 && g < 0.1) out.push({ code: 'G1n', sev: 'warn', msg: 'فراغ قصير مع التالية ' + g.toFixed(3) + ' ث', fix: ['end', ne.start, 'ألصق بالتالية'] });
+      else if (g >= 0.1 && g < 0.3) out.push({ code: 'G2n', sev: 'warn', msg: 'فراغ ' + g.toFixed(2) + ' ث مع التالية: هل هو وقف فعلًا؟', fix: ['end', ne.start, 'ألصق بالتالية'] });
     }
     const p = primary(u), a = p && asrOf(u, p.rec_n);
     if (p && a && DONE.includes(p.status) && Math.max(Math.abs(a.start_s - e.start), Math.abs(a.end_s - e.end)) > 0.25)
       out.push({ code: 'A1', sev: 'info', msg: 'يختلف عن اقتراح ASR بأكثر من 0.25 ث' });
+    return out;
+  }
+  // a word not done yet: check its ASR suggestion against the neighbours (done words or their suggestions)
+  function sugg(i) {
+    const u = S.data.units[i]; if (!u || isDone(u) || !asrOf(u, 1)) return null;
+    const p = proposal(u, i, 1); return { start: p.start, end: p.end };
+  }
+  function suggestionChecks(i) {
+    const s = sugg(i), out = []; if (!s) return out;
+    const pe = eff(i - 1) || sugg(i - 1), ne = eff(i + 1) || sugg(i + 1);
+    if (pe) { const g = s.start - pe.end;
+      if (g < -0.05) out.push({ code: 'S3', sev: 'warn', msg: 'اقتراح ASR يتداخل مع السابقة ' + (-g).toFixed(2) + ' ث' });
+      else if (g > 0.005 && g < 0.3) out.push({ code: 'S1', sev: 'info', msg: 'اقتراح ASR: فراغ ' + g.toFixed(2) + ' ث مع السابقة' }); }
+    if (ne) { const g = ne.start - s.end;
+      if (g < -0.05) out.push({ code: 'S3n', sev: 'warn', msg: 'اقتراح ASR يتداخل مع التالية ' + (-g).toFixed(2) + ' ث' });
+      else if (g > 0.005 && g < 0.3) out.push({ code: 'S1n', sev: 'info', msg: 'اقتراح ASR: فراغ ' + g.toFixed(2) + ' ث مع التالية' }); }
     return out;
   }
   const verseChecks = () => S.data.units.map((u, i) => unitChecks(i));
@@ -230,7 +248,17 @@
   // ---------------------------------------------------------------- unit selection / draft
   function proposal(u, i, n) {
     const a = asrOf(u, n);
-    if (a) return { start: +a.start_s, end: +a.end_s, from: 'asr' };
+    if (a) {
+      // ASR suggestion, glued to the neighbours that are already accepted/edited (user rule 2026-12-09):
+      // start = end of the previous word, end = start of the next word — unless there is a real pause (> SNAP)
+      let st = +a.start_s, en = +a.end_s;
+      if (n === 1) {
+        const prev = i > 0 && eff(i - 1), next = eff(i + 1);
+        if (prev && st - prev.end < SNAP) st = prev.end;
+        if (next && next.start - en < SNAP && next.start > st) en = next.start;
+      }
+      return { start: round(st), end: round(en), from: 'asr' };
+    }
     const dur = player.duration || 0;
     if (n > 1) {                      // a new re-recitation: start at the cursor (or after the last reading)
       const last = segsOf(u).filter(s => s.start_s != null).pop(), len = last ? last.end_s - last.start_s : 0.8;
@@ -245,6 +273,7 @@
     return { start: round(st), end: round(Math.min(dur || st + 1, st + span * LET(u.text) / tot)), from: 'est' };
   }
   const round = t => Math.round(t * 1000) / 1000;
+  const SNAP = 0.35;   // gap (s) under which an ASR suggestion is glued to an accepted neighbour
   function draftOf(u) {
     if (!u) return {};
     const k = dkey(u);
@@ -297,7 +326,7 @@
       if (s.approved_by) info.push(el('span', { class: 'apprc' }, 'اعتمدها: ', el('b', {}, who(s.approved_by)), el('span', { class: 'muted' }, ' · ' + when(s.approved_at))));
       if (s.updated_by && s.updated_by !== s.annotated_by && s.updated_by !== s.approved_by)
         info.push(el('span', { class: 'muted' }, 'آخر تعديل: ' + who(s.updated_by) + ' · ' + when(s.updated_at)));
-      const old = (s.flags || []).filter(f => !/^(E1|E2|W1|W3|G1|A1)$/.test(f));
+      const old = (s.flags || []).filter(f => !/^(E1|E2|W1|W3|G1|G2|A1)$/.test(f));
       if (old.length) info.push(el('span', { class: 'muted' }, 'فحص قديم: ' + old.join(' ')));
     } else if (d.from) {
       info.push(el('span', { class: d.from === 'asr' ? 'asrc' : 'muted' }, 'مقترح: ' + ({ asr: 'من ASR — استمع وعدّل ثم احفظ', gap: 'الفراغ بين الجارتين', est: 'تقدير بعدد الحروف', new: 'من موضع المؤشر' }[d.from])));
@@ -466,6 +495,8 @@
       const merged = Object.assign({}, k >= 0 ? S.data.segments[k] : { vid: S.vid, pos: u.pos }, row);
       if (k >= 0) S.data.segments[k] = merged; else S.data.segments.push(merged);
       delete S.drafts[u.id + ':' + n];
+      // the words next to it that are not done yet: drop their untouched draft so the suggestion is re-glued to this word
+      [S.sel - 1, S.sel + 1].forEach(j => { const v = S.data.units[j]; if (v && !editing(v)) { const kk = v.id + ':' + recN(v); if (S.drafts[kk] && !S.drafts[kk].__dirty) delete S.drafts[kk]; } });
       if (isNewReading) {
         // like the old app: the later (complete) re-reading becomes the primary one — can be changed with ★
         await DB.setPrimary(row.id).catch(e => toast(e.message, 'err'));
