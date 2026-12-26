@@ -154,7 +154,7 @@
   function updateVStat() {
     const n = S.data.units.length, d = S.data.units.filter(isDone).length;
     const chk = verseChecks(), iss = chk.filter(c => c.some(x => x.count)).length;
-    const todo = S.data.units.filter(u => !isDone(u) && S.data.asr.some(a => a.unit_id === u.id)).length;
+    const todo = S.data.units.filter(asrTodo).length;
     $('#vStat').replaceChildren('منجز ' + U.ar(d) + ' من ' + U.ar(n),
       iss ? el('span', { class: 'warn' }, ' · ⚠ ' + U.ar(iss)) : '',
       todo ? el('span', { class: 'asrc' }, ' · اقتراحات ' + U.ar(todo)) : '');
@@ -173,6 +173,10 @@
   const asrOf = (u, n) => S.data.asr.find(a => a.unit_id === u.id && a.rec_n === n);
   const dkey = u => u.id + ':' + recN(u);
   const cur = () => S.data && S.data.units[S.sel];
+  // the word still has an ASR suggestion to review: it is not done and has one, or ASR suggests a re-reading
+  // (rec_n > 1) that the word does not have yet (2026-12-21)
+  const asrTodo = u => S.data.asr.some(a => a.unit_id === u.id &&
+    (a.rec_n > 1 ? !segsOf(u).some(x => x.rec_n === a.rec_n) : !isDone(u)));
 
   // effective times of the primary reading of unit i (an unsaved draft of that reading counts)
   function eff(i) {
@@ -237,7 +241,7 @@
       if (Object.keys(S.drafts).some(k => k.startsWith(u.id + ':') && S.drafts[k].__dirty)) cls.push('dirty');
       if (chk[i].some(c => c.sev === 'bad')) cls.push('bad'); else if (chk[i].some(c => c.sev === 'warn')) cls.push('warnu');
       if (segsOf(u).length > 1) cls.push('multi');
-      if (!isDone(u) && S.data.asr.some(a => a.unit_id === u.id)) cls.push('hasasr');
+      if (asrTodo(u)) cls.push('hasasr');
       if (i === S.sel) cls.push('sel');
       const tip = s && s.start_s != null ? fmt(s.start_s) + ' – ' + fmt(s.end_s) : 'غير منجزة';
       return el('span', { class: cls.join(' '), 'data-i': i, title: tip + (chk[i].length ? '\n' + chk[i].map(c => c.msg).join('\n') : ''),
@@ -379,8 +383,13 @@
     const u = cur(); if (!u) return;
     const ss = segsOf(u);
     if (!ss.length) return toast('احفظ القراءة الأولى أولًا، ثم أضف الإعادة', 'err');
-    const used = ss.map(s => s.rec_n).concat(Object.keys(S.drafts).filter(k => k.startsWith(u.id + ':')).map(k => +k.split(':')[1]));
-    S.readingOf[u.id] = Math.max(...used) + 1;
+    // 2026-12-26: the smallest free number (fills the gap a deleted reading left); untouched drafts don't count
+    // only ONE unsaved new reading at a time: pressing again re-uses it instead of jumping to the next number
+    const pend = Object.keys(S.drafts).filter(k => k.startsWith(u.id + ':')).map(k => +k.split(':')[1]).filter(m => !ss.some(s => s.rec_n === m));
+    const used = new Set(ss.map(s => s.rec_n));
+    let n = 2; while (used.has(n)) n++;
+    pend.filter(m => m !== n).forEach(m => delete S.drafts[u.id + ':' + m]);
+    S.readingOf[u.id] = n;
     if (S.cursor == null) toast('نصيحة: انقر على الرسم الموجي عند موضع الإعادة قبل الضغط، ليبدأ الاقتراح من هناك');
     select(S.sel, false);
   }
@@ -392,7 +401,12 @@
   async function delReading(s) {
     if (!confirm('حذف القراءة ' + s.rec_n + ' نهائيًا؟')) return;
     try { await DB.deleteSegment(s); } catch (e) { return toast(e.message, 'err'); }
-    const u = cur(); delete S.readingOf[u.id]; delete S.drafts[u.id + ':' + s.rec_n];
+    const u = cur(); delete S.readingOf[u.id];
+    Object.keys(S.drafts).forEach(k => { if (k.startsWith(u.id + ':') && (k === u.id + ':' + s.rec_n || !S.drafts[k].__dirty)) delete S.drafts[k]; });
+    // 2026-12-26: keep the numbers 1, 2, 3 ... without gaps - readings after the deleted one move down by one
+    for (const x of segsOf(u).filter(x => x.id !== s.id && x.rec_n > s.rec_n).sort((a, b) => a.rec_n - b.rec_n)) {
+      try { await DB.saveSegment(S.rec.id, u.id, x, { rec_n: x.rec_n - 1 }); } catch (e) { toast('تعذّر إعادة ترقيم القراءة ' + x.rec_n + ': ' + e.message, 'err'); break; }
+    }
     if (s.is_primary) { const other = segsOf(u).find(x => x.id !== s.id); if (other) await DB.setPrimary(other.id).catch(() => {}); }
     toast('حُذفت القراءة', 'ok');
     await openVerse(S.vid, true);
@@ -499,8 +513,13 @@
       [S.sel - 1, S.sel + 1].forEach(j => { const v = S.data.units[j]; if (v && !editing(v)) { const kk = v.id + ':' + recN(v); if (S.drafts[kk] && !S.drafts[kk].__dirty) delete S.drafts[kk]; } });
       if (isNewReading) {
         // like the old app: the later (complete) re-reading becomes the primary one — can be changed with ★
-        await DB.setPrimary(row.id).catch(e => toast(e.message, 'err'));
-        toast('أُضيفت القراءة ' + U.ar(n) + ' وصارت المعتمدة ★ (يمكن تغييرها)', 'ok');
+        const later = segsOf(u).filter(x => x.id !== row.id && x.start_s != null).every(x => +x.start_s < +row.start_s);
+        if (later) {
+          await DB.setPrimary(row.id).catch(e => toast(e.message, 'err'));
+          toast('أُضيفت القراءة ' + U.ar(n) + ' وصارت المعتمدة ★ لأنها الأخيرة زمنيًا (يمكن تغييرها)', 'ok');
+        } else {
+          toast('أُضيفت القراءة ' + U.ar(n) + ' — وهي قبل القراءة المعتمدة زمنيًا، فبقيت المعتمدة كما هي ★', 'ok');
+        }
         await openVerse(S.vid, true);
         return;
       }
